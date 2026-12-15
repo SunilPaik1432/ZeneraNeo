@@ -7,6 +7,7 @@ import type { Bindings } from './bindings.ts';
 import type { Box } from './box.ts';
 import type { Catalog } from './catalog.ts';
 import { ACCOUNTS, OWNER_TYPE, type Binding, type HandlerRequest, type Use } from './runtime.ts';
+import { MAX_CONFIGURED_PAGES } from './cursor.ts';
 import { tokenOf, type Paging } from './paging.ts';
 import { echoIssues, nextPage, probesFor, walkStart } from './probe.ts';
 import { brief, repairBrief, retryNudge, SYSTEM, type Repair } from './prompt.ts';
@@ -122,12 +123,24 @@ export function reason(err: unknown): string {
     return parts.join(' — ') || String(err);
 }
 
+function assertPaginationPages(pages: number | undefined): void {
+    if (pages === undefined) {
+        return;
+    }
+    if (!Number.isSafeInteger(pages) || pages < 1 || pages > MAX_CONFIGURED_PAGES) {
+        throw new RangeError(
+            `Configured page count must be an integer between 1 and ${MAX_CONFIGURED_PAGES}`,
+        );
+    }
+}
+
 /** Writes the handler for an operation, or repairs the one it has. */
 export async function build(
     operation: Operation,
     opts: BuildOptions,
     repair?: Repair,
 ): Promise<Built> {
+    assertPaginationPages(opts.paginationPages);
     const limit = Math.max(1, opts.attempts ?? DEFAULT_ATTEMPTS);
     const state = {
         bindings: {} as Record<string, Binding>,
@@ -553,6 +566,7 @@ async function walk(
     db: string,
     used: Use[],
 ): Promise<string[]> {
+    assertPaginationPages(opts.paginationPages);
     const maxPages = opts.paginationPages ?? MAX_PAGES;
     let input: HandlerRequest = {
         ...walkStart(operation, paging),

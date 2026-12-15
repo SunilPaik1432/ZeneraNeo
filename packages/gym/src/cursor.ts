@@ -1,3 +1,5 @@
+export const MAX_CONFIGURED_PAGES = 10_000;
+
 /** Buffer's decoder tolerates junk and truncated padding. Require a canonical encoding. */
 export function decodeCursor(token: string): Record<string, unknown> | undefined {
     if (token.length > 8192) return undefined;

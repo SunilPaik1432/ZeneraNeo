@@ -163,6 +163,25 @@ export default async function handle(req: any, ctx: any) {
             attempts: 1,
         });
     });
+
+    it.each([10001, Number.MAX_SAFE_INTEGER, 0, -1, 1.5, NaN, Infinity])(
+        'rejects out-of-range paginationPages %s before invoking handlers',
+        async (paginationPages) => {
+            const model = scripted({
+                builder: () => {
+                    throw new Error('builder must not be called');
+                },
+            });
+            r = await rig('paged.yaml', model);
+            await expect(
+                build(op(r, 'listMachines'), {
+                    ...options(r, model),
+                    paginationPages,
+                }),
+            ).rejects.toThrow(RangeError);
+            expect(model.builder).toHaveLength(0);
+        },
+    );
 });
 
 describe('what the handler agent is told', () => {

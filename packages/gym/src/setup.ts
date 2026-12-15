@@ -26,9 +26,10 @@ import { Box } from './box.ts';
 import { Cache, type CacheOptions } from './cache.ts';
 import { Catalog } from './catalog.ts';
 import { checkTexts, expandSchemas } from './inputs.ts';
+import { MAX_CONFIGURED_PAGES } from './cursor.ts';
 import { openKnowledge, type Knowledge, type KnowledgeOptions } from './knowledge.ts';
 import { Router } from './router.ts';
-import { loadSpecs, SpecError } from './spec.ts';
+import { loadSpecs, SpecError, type Operation } from './spec.ts';
 import { listWorlds, worldPath, WorldStore } from './store.ts';
 import { World, type WorldEvent } from './synth.ts';
 import { Checks } from './validate.ts';
@@ -234,6 +235,51 @@ export interface Setup {
     close(): Promise<void>;
 }
 
+export { MAX_CONFIGURED_PAGES };
+
+interface ParsedPageEntry {
+    operationId: string;
+    count: number;
+}
+
+function parsePageEntries(pages: readonly string[] | undefined): ParsedPageEntry[] {
+    const parsed: ParsedPageEntry[] = [];
+    for (const entry of pages ?? []) {
+        const match = /^([^=]+)=([1-9]\d*)$/.exec(entry);
+        if (!match) {
+            throw invalidError('Invalid --pages value: ' + entry);
+        }
+        const count = Number(match[2]);
+        if (!Number.isSafeInteger(count) || count < 1 || count > MAX_CONFIGURED_PAGES) {
+            throw invalidError(
+                `Invalid page count (must be an integer between 1 and ${MAX_CONFIGURED_PAGES}): ` +
+                    entry,
+            );
+        }
+        parsed.push({ operationId: match[1]!, count });
+    }
+    return parsed;
+}
+
+export function resolveOperationPageLimits(
+    pages: readonly string[] | undefined,
+    operations: readonly Operation[],
+): Record<string, number> {
+    const operationPageLimits: Record<string, number> = Object.create(null);
+    for (const { operationId, count } of parsePageEntries(pages)) {
+        const matches = operations.filter((operation) => operation.operationId === operationId);
+        if (matches.length !== 1 || !matches[0]?.paging) {
+            throw invalidError('Unknown, ambiguous or non-paginated operation: ' + operationId);
+        }
+        const operation = matches[0];
+        if (Object.hasOwn(operationPageLimits, operation.key)) {
+            throw invalidError('Duplicate pagination configuration: ' + operationId);
+        }
+        operationPageLimits[operation.key] = count;
+    }
+    return operationPageLimits;
+}
+
 export async function open(opts: SetupOptions): Promise<Setup> {
     const story = opts.story ?? [];
     const docsArgs = opts.docs ?? [];
@@ -243,6 +289,7 @@ export async function open(opts: SetupOptions): Promise<Setup> {
             'name OpenAPI/Swagger files, directories or patterns, e.g. zen gym serve api/',
         );
     }
+    parsePageEntries(opts.pages);
 
     // Real environment variables win, exactly as they do for `zen`.
     ensureHome();
@@ -268,35 +315,7 @@ export async function open(opts: SetupOptions): Promise<Setup> {
     if (operations.length === 0) {
         throw invalidError('the API documents declare no operations');
     }
-    const operationPageLimits: Record<string, number> = Object.create(null);
-
-    for (const entry of opts.pages ?? []) {
-        const match = /^([^=]+)=([1-9]\d*)$/.exec(entry);
-
-        if (!match) {
-            throw invalidError('Invalid --pages value: ' + entry);
-        }
-
-        const count = Number(match[2]);
-
-        if (!Number.isSafeInteger(count)) {
-            throw invalidError('Invalid page count: ' + entry);
-        }
-
-        const matches = operations.filter((operation) => operation.operationId === match[1]);
-
-        if (matches.length !== 1 || !matches[0]?.paging) {
-            throw invalidError('Unknown, ambiguous or non-paginated operation: ' + match[1]);
-        }
-
-        const operation = matches[0];
-
-        if (Object.hasOwn(operationPageLimits, operation.key)) {
-            throw invalidError('Duplicate pagination configuration: ' + match[1]);
-        }
-
-        operationPageLimits[operation.key] = count;
-    }
+    const operationPageLimits = resolveOperationPageLimits(opts.pages, operations);
 
     const router = new Router(operations);
     const checks = new Checks();

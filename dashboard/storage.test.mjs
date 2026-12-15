@@ -1,10 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    symlinkSync,
+    unlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openStorage } from './storage.mjs';
+import { openStorage, validateKeyFileStat } from './storage.mjs';
 
 function fixture(t) {
     const dir = mkdtempSync(join(tmpdir(), 'zeneraneo-test-'));
@@ -159,4 +169,89 @@ test('refuses future schemas and does not overwrite an existing database with an
     const check = new DatabaseSync(f.db);
     assert.equal(check.prepare('PRAGMA user_version').get().user_version, 99);
     check.close();
+});
+
+test('enforces private key file type and POSIX permissions without regenerating keys', (t) => {
+    const f = fixture(t);
+    const s = f.open();
+    s.begin(record(1));
+    s.finish(record(1));
+    s.close();
+
+    const key = join(f.directory, 'history.key');
+    const original = readFileSync(key);
+
+    // POSIX permission check rejects group/other bits while Windows mode bits remain compatible.
+    for (const mode of [0o100644, 0o100640, 0o100604, 0o100620, 0o100601, 0o100777]) {
+        const fakeStat = { mode, isFile: () => true, isSymbolicLink: () => false };
+        assert.throws(() => validateKeyFileStat(fakeStat, 'linux'), /group or others/);
+        assert.doesNotThrow(() => validateKeyFileStat(fakeStat, 'win32'));
+    }
+    assert.doesNotThrow(() =>
+        validateKeyFileStat(
+            { mode: 0o100600, isFile: () => true, isSymbolicLink: () => false },
+            'linux',
+        ),
+    );
+    assert.throws(
+        () =>
+            validateKeyFileStat(
+                { mode: 0o120600, isFile: () => false, isSymbolicLink: () => true },
+                'linux',
+            ),
+        /regular/,
+    );
+    assert.throws(
+        () =>
+            validateKeyFileStat(
+                { mode: 0o040700, isFile: () => false, isSymbolicLink: () => false },
+                'linux',
+            ),
+        /regular/,
+    );
+
+    if (process.platform !== 'win32') {
+        assert.equal(statSync(key).mode & 0o777, 0o600);
+        for (const insecure of [0o644, 0o640, 0o604]) {
+            chmodSync(key, insecure);
+            assert.throws(() => f.open(), /group or others/);
+            assert.deepEqual(readFileSync(key), original);
+        }
+        chmodSync(key, 0o600);
+        const reopened = f.open();
+        assert.equal(reopened.history({ id: '1' }).total, 1);
+        reopened.close();
+    }
+
+    // Missing key on a populated database must fail instead of regenerating.
+    unlinkSync(key);
+    assert.throws(() => f.open(), /Missing dashboard history key/);
+    assert.equal(readFileSync(f.db).includes('Gym / runtime'), false);
+
+    // Non-regular directory in place of history.key is rejected on all platforms.
+    mkdirSync(key);
+    assert.throws(() => f.open(), /regular/);
+    rmSync(key, { recursive: true, force: true });
+
+    // Symlink in place of history.key is rejected (when OS permits symlink creation).
+    const target = join(f.directory, 'elsewhere.key');
+    writeFileSync(target, original, { mode: 0o600 });
+    let symlinkCreated = false;
+    try {
+        symlinkSync(target, key);
+        symlinkCreated = true;
+    } catch (error) {
+        if (process.platform !== 'win32' || (error.code !== 'EPERM' && error.code !== 'EACCES')) {
+            throw error;
+        }
+    }
+    if (symlinkCreated) {
+        assert.throws(() => f.open(), /regular/);
+        unlinkSync(key);
+    }
+
+    // Restoring original key with 0600 recovers encrypted records intact.
+    writeFileSync(key, original, { mode: 0o600 });
+    const recovered = f.open();
+    assert.equal(recovered.history({ id: '1' }).total, 1);
 });

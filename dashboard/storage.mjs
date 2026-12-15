@@ -1,5 +1,14 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+    closeSync,
+    constants,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -43,14 +52,36 @@ const migrations = [
     `ALTER TABLE runs ADD COLUMN usage TEXT;`,
 ];
 
+export function validateKeyFileStat(stat, platform = process.platform) {
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+        throw new Error('Expected a private regular history key file');
+    }
+    if (platform !== 'win32' && stat.mode & 0o077) {
+        throw new Error('Dashboard history key must not be accessible to group or others');
+    }
+}
+
 // A database copy alone must not disclose project labels or command output.
 function codec(directory, populated) {
     const file = join(directory, 'history.key');
     const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat && !populated) writeFileSync(file, randomBytes(32), { mode: 0o600, flag: 'wx' });
-    if (!lstatSync(file).isFile()) throw new Error('Expected a private history key file');
-    const key = readFileSync(file);
-    if (key.length !== 32) throw new Error('Invalid history key');
+    if (!stat) {
+        if (populated) throw new Error('Missing dashboard history key file');
+        writeFileSync(file, randomBytes(32), { mode: 0o600, flag: 'wx' });
+    }
+    validateKeyFileStat(lstatSync(file));
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    let key;
+    try {
+        validateKeyFileStat(fstatSync(fd));
+        key = readFileSync(fd);
+    } finally {
+        closeSync(fd);
+    }
+    if (key.length !== 32) {
+        key.fill(0);
+        throw new Error('Invalid history key');
+    }
     return {
         seal({ id, label, log = '' }) {
             check(typeof label === 'string' && typeof log === 'string');

@@ -1,4 +1,4 @@
-import { decodeCursor } from './cursor.ts';
+import { decodeCursor, MAX_CONFIGURED_PAGES } from './cursor.ts';
 import { createHash, randomInt } from 'node:crypto';
 import { properties, type Declared, type Schema } from './schema.ts';
 import type { ParamSpec } from './spec.ts';
@@ -404,8 +404,10 @@ export class PaginationLimiter {
             throw new RangeError('Invalid pagination cache capacity');
         this.#maxEntries = maxEntries;
         for (const limit of Object.values(operationLimits)) {
-            if (!Number.isSafeInteger(limit) || limit < 1) {
-                throw new RangeError('Page limit must be a positive integer');
+            if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_CONFIGURED_PAGES) {
+                throw new RangeError(
+                    `Page limit must be an integer between 1 and ${MAX_CONFIGURED_PAGES}`,
+                );
             }
         }
         this.#operationLimits = new Map(Object.entries(operationLimits));
@@ -460,7 +462,7 @@ export class PaginationLimiter {
         const maxPages = state
             ? state.maxPages
             : (this.#operationLimits.get(operationKey) ?? this.#maxPagesFactory());
-        if (!Number.isSafeInteger(maxPages) || maxPages < 1)
+        if (!Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > MAX_CONFIGURED_PAGES)
             throw new RangeError('Invalid page limit');
         const terminated = page >= maxPages;
         if (current && !state)

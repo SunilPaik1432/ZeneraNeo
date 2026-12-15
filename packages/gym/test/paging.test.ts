@@ -240,6 +240,16 @@ describe('PaginationLimiter', () => {
         expect(cut).toEqual({ cut: true, reason: 'cut pagination at max pages (5)' });
         expect(body.cursor).toBeNull();
     });
+
+    it('rejects operation page limits above 10000 or unsafe integers', () => {
+        expect(() => new PaginationLimiter(10, 5000, { op1: 10000 })).not.toThrow();
+        for (const bad of [10001, Number.MAX_SAFE_INTEGER, 0, -1, 1.5, NaN, Infinity]) {
+            expect(() => new PaginationLimiter(10, 5000, { op1: bad })).toThrow(RangeError);
+            expect(() =>
+                new PaginationLimiter(bad).process('op1', 'c1', undefined, { results: [] }, paging),
+            ).toThrow(RangeError);
+        }
+    });
 });
 
 it('supports a 200-page pagination stream', () => {

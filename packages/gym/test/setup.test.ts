@@ -1,10 +1,20 @@
 import { KeyStore, paths } from '@zenera/cli/lib';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GYM_KIND } from '../src/cache.ts';
-import { chooseEmbedding, chooseModel, readSettings, writeSettings } from '../src/setup.ts';
+import {
+    chooseEmbedding,
+    chooseModel,
+    MAX_CONFIGURED_PAGES,
+    open,
+    readSettings,
+    resolveOperationPageLimits,
+    writeSettings,
+} from '../src/setup.ts';
+import { loadSpec } from '../src/spec.ts';
 
 describe('Gym setup', () => {
     let root: string;
@@ -88,5 +98,72 @@ describe('Gym setup', () => {
         });
         vi.stubEnv('ZENERA_GYM_EMBEDDING', 'none');
         expect(await chooseEmbedding('on', keys)).toEqual({ from: 'env' });
+    });
+
+    it('accepts configured pagination boundaries 1 and 10000 and rejects 10001 and invalid values', async () => {
+        const here = dirname(fileURLToPath(import.meta.url));
+        const pagedSpec = join(here, 'specs', 'paged.yaml');
+        const operations = await loadSpec(pagedSpec);
+        const listMachines = operations.find((o) => o.operationId === 'listMachines')!;
+
+        expect(MAX_CONFIGURED_PAGES).toBe(10000);
+        expect(resolveOperationPageLimits(['listMachines=1'], operations)).toEqual({
+            [listMachines.key]: 1,
+        });
+        expect(resolveOperationPageLimits(['listMachines=10000'], operations)).toEqual({
+            [listMachines.key]: 10000,
+        });
+
+        for (const invalid of [
+            'listMachines=10001',
+            `listMachines=${Number.MAX_SAFE_INTEGER}`,
+            `listMachines=${Number.MAX_SAFE_INTEGER + 1}`,
+            'listMachines=99999999999999999999',
+            'listMachines=0',
+            'listMachines=-1',
+            'listMachines=1.5',
+            'listMachines=01',
+            'listMachines=NaN',
+            'listMachines=Infinity',
+            'listMachines=',
+            '=10',
+            'listMachines',
+        ]) {
+            expect(() => resolveOperationPageLimits([invalid], operations)).toThrow();
+        }
+
+        expect(() => resolveOperationPageLimits(['unknownOp=10'], operations)).toThrow();
+        expect(() => resolveOperationPageLimits(['listTags=10'], operations)).toThrow();
+        expect(() =>
+            resolveOperationPageLimits(['listMachines=1', 'listMachines=2'], operations),
+        ).toThrow();
+
+        // open() rejects values above the limit and invalid counts before initializing handlers.
+        await expect(
+            open({
+                schemas: [pagedSpec],
+                pages: ['listMachines=10001'],
+                cwd: here,
+                cache: join(root, 'cache'),
+            }),
+        ).rejects.toThrow(/10000/);
+
+        await expect(
+            open({
+                schemas: [pagedSpec],
+                pages: [`listMachines=${Number.MAX_SAFE_INTEGER}`],
+                cwd: here,
+                cache: join(root, 'cache'),
+            }),
+        ).rejects.toThrow(/10000/);
+
+        await expect(
+            open({
+                schemas: [pagedSpec],
+                pages: ['listMachines=0'],
+                cwd: here,
+                cache: join(root, 'cache'),
+            }),
+        ).rejects.toThrow(/Invalid --pages/);
     });
 });

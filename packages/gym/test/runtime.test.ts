@@ -450,11 +450,14 @@ describe('configured stateless pagination', () => {
         expect(result.hasMore).toBe(false);
     });
 
-    it.each([0, -1, 1.5, Infinity, NaN])('rejects invalid page count %s', async (pages) => {
-        const { configuredPage } = await import('../src/runtime.ts');
+    it.each([0, -1, 1.5, Infinity, NaN, 10001, Number.MAX_SAFE_INTEGER])(
+        'rejects invalid page count %s',
+        async (pages) => {
+            const { configuredPage } = await import('../src/runtime.ts');
 
-        expect(() => configuredPage([{ id: 'machine-1' }], { size: 2 }, pages)).toThrow();
-    });
+            expect(() => configuredPage([{ id: 'machine-1' }], { size: 2 }, pages)).toThrow();
+        },
+    );
 
     it('handles an empty collection', async () => {
         const { configuredPage } = await import('../src/runtime.ts');

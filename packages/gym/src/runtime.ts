@@ -1,4 +1,4 @@
-import { decodeCursor } from './cursor.ts';
+import { decodeCursor, MAX_CONFIGURED_PAGES } from './cursor.ts';
 import RandExp from 'randexp';
 import type { Collection, WorldStore } from './store.ts';
 
@@ -383,8 +383,10 @@ export function configuredPage<T>(
     options: PageOptions,
     pages: number,
 ): Page<T> {
-    if (!Number.isSafeInteger(pages) || pages < 1) {
-        throw new RangeError('Page count must be a positive safe integer');
+    if (!Number.isSafeInteger(pages) || pages < 1 || pages > MAX_CONFIGURED_PAGES) {
+        throw new RangeError(
+            `Page count must be a positive safe integer up to ${MAX_CONFIGURED_PAGES}`,
+        );
     }
 
     const size = clampSize(options.size, options.defaultSize ?? 10);
